@@ -5,6 +5,7 @@ import {
   loginUser,
 } from "../controllers/authController";
 import { protect } from "../middleware/authMiddleware";
+import { authorizeRoles } from "../middleware/authorizeRoles";
 
 const router = Router();
 
@@ -22,5 +23,19 @@ router.get("/profile", protect, (req, res) => {
     user: req.user,
   });
 });
+
+// Protected admin-only route
+router.get(
+  "/admin",
+  protect,
+  authorizeRoles("admin"),
+  (req, res) => {
+    res.status(200).json({
+      success: true,
+      message: "Welcome Admin! You have access to this route.",
+      user: req.user,
+    });
+  }
+);
 
 export default router;
