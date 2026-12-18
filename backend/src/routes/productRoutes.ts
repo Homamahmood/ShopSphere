@@ -7,6 +7,7 @@ import {
   getProductById,
   updateProduct,
   deleteProduct,
+  getLowStockProducts,
 } from "../controllers/productController";
 
 import { protect } from "../middleware/authMiddleware";
@@ -18,6 +19,14 @@ const router = Router();
 
 // Get all products
 router.get("/", getProducts);
+
+// ADMIN: View low-stock products
+router.get(
+  "/admin/low-stock",
+  protect,
+  authorizeRoles("admin"),
+  getLowStockProducts
+);
 
 // Get a single product
 router.get("/:id", getProductById);

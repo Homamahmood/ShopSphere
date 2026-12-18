@@ -319,3 +319,33 @@ export const deleteProduct = async (
     });
   }
 };
+
+const LOW_STOCK_LIMIT = 5;
+
+// GET LOW-STOCK PRODUCTS (Admin only)
+export const getLowStockProducts = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const products = await Product.find({
+      stock: { $lte: LOW_STOCK_LIMIT },
+    }).sort({ stock: 1 });
+
+    res.status(200).json({
+      success: true,
+      message: "Low-stock products retrieved successfully.",
+      threshold: LOW_STOCK_LIMIT,
+      count: products.length,
+      products,
+    });
+  } catch (error) {
+    console.error("Get low-stock products error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Server error while fetching low-stock products.",
+    });
+  }
+};
+
