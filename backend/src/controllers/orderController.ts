@@ -1,11 +1,19 @@
 
 import { Request, Response } from "express";
 import mongoose from "mongoose";
+
 import Cart from "../models/cart";
 import Product from "../models/product";
-import Order, { IOrderItem, IShippingAddress } from "../models/order";
+import Order, {
+  IOrderItem,
+  IShippingAddress,
+} from "../models/order";
+import Coupon from "../models/coupon";
 
-// PLACE ORDER (Customer)
+// ======================================================
+// 1. PLACE ORDER WITH COUPON AND INVENTORY VALIDATION
+// ======================================================
+
 export const placeOrder = async (
   req: Request,
   res: Response
@@ -21,7 +29,9 @@ export const placeOrder = async (
   }
 
   const address = req.body.shippingAddress;
+  const rawCouponCode = req.body.couponCode;
 
+  // Validate shipping address
   const requiredAddressFields = [
     "fullName",
     "phone",
@@ -48,6 +58,27 @@ export const placeOrder = async (
     return;
   }
 
+  // Validate optional coupon code
+  if (
+    rawCouponCode !== undefined &&
+    (
+      typeof rawCouponCode !== "string" ||
+      !rawCouponCode.trim() ||
+      !/^[a-zA-Z0-9_-]{3,30}$/.test(rawCouponCode.trim())
+    )
+  ) {
+    res.status(400).json({
+      success: false,
+      message: "Invalid coupon code format.",
+    });
+    return;
+  }
+
+  const couponCode =
+    typeof rawCouponCode === "string"
+      ? rawCouponCode.trim().toUpperCase()
+      : undefined;
+
   const shippingAddress: IShippingAddress = {
     fullName: address.fullName.trim(),
     phone: address.phone.trim(),
@@ -63,10 +94,13 @@ export const placeOrder = async (
   try {
     let createdOrder: InstanceType<typeof Order> | null = null;
 
-    // Start a MongoDB transaction
+    // All checkout operations happen in one transaction
     await session.withTransaction(async () => {
-      // Find the customer's cart
-      const cart = await Cart.findOne({ user: userId }).session(session);
+
+      // STEP 1: Find customer cart
+      const cart = await Cart.findOne({
+        user: userId,
+      }).session(session);
 
       if (!cart || cart.items.length === 0) {
         throw new Error("CART_EMPTY");
@@ -75,7 +109,7 @@ export const placeOrder = async (
       const orderItems: IOrderItem[] = [];
       let subtotal = 0;
 
-      // Check stock and reduce inventory for every cart item
+      // STEP 2: Validate stock and reduce inventory
       for (const cartItem of cart.items) {
         const quantity = cartItem.quantity;
         const productId = cartItem.product;
@@ -84,7 +118,7 @@ export const placeOrder = async (
           throw new Error("INVALID_CART_QUANTITY");
         }
 
-        // Atomic stock check and reduction
+        // Atomic stock validation and reduction
         const product = await Product.findOneAndUpdate(
           {
             _id: productId,
@@ -100,8 +134,9 @@ export const placeOrder = async (
         );
 
         if (!product) {
-          const existingProduct = await Product.findById(productId)
-            .session(session);
+          const existingProduct = await Product.findById(
+            productId
+          ).session(session);
 
           if (!existingProduct) {
             throw new Error("PRODUCT_NOT_FOUND");
@@ -110,7 +145,7 @@ export const placeOrder = async (
           throw new Error("INSUFFICIENT_STOCK");
         }
 
-        // Save purchase-time product details
+        // Save product details at purchase time
         orderItems.push({
           product: product._id,
           name: product.name,
@@ -121,9 +156,91 @@ export const placeOrder = async (
         subtotal += product.price * quantity;
       }
 
-      subtotal = Number(subtotal.toFixed(2));
+      subtotal = Math.round(
+        (subtotal + Number.EPSILON) * 100
+      ) / 100;
 
-      // Create order using server-calculated prices
+      // STEP 3: Validate coupon
+      let discountAmount = 0;
+      let appliedCouponCode: string | undefined;
+
+      if (couponCode) {
+        const coupon = await Coupon.findOne({
+          code: couponCode,
+        }).session(session);
+
+        if (!coupon) {
+          throw new Error("COUPON_NOT_FOUND");
+        }
+
+        if (!coupon.isActive) {
+          throw new Error("COUPON_INACTIVE");
+        }
+
+        if (coupon.expiryDate <= new Date()) {
+          throw new Error("COUPON_EXPIRED");
+        }
+
+        if (coupon.usedCount >= coupon.usageLimit) {
+          throw new Error("COUPON_LIMIT_REACHED");
+        }
+
+        if (subtotal < coupon.minOrderAmount) {
+          throw new Error("COUPON_MINIMUM_NOT_MET");
+        }
+
+        // STEP 4: Calculate discount
+        if (coupon.discountType === "percentage") {
+          discountAmount =
+            (subtotal * coupon.discountValue) / 100;
+
+          if (coupon.maxDiscountAmount !== undefined) {
+            discountAmount = Math.min(
+              discountAmount,
+              coupon.maxDiscountAmount
+            );
+          }
+        } else {
+          discountAmount = coupon.discountValue;
+        }
+
+        // Discount cannot exceed subtotal
+        discountAmount = Math.min(
+          subtotal,
+          Math.round(
+            (discountAmount + Number.EPSILON) * 100
+          ) / 100
+        );
+
+        // STEP 5: Atomically increase coupon usage
+        const usageResult = await Coupon.updateOne(
+          {
+            _id: coupon._id,
+            isActive: true,
+            expiryDate: { $gt: new Date() },
+            $expr: {
+              $lt: ["$usedCount", "$usageLimit"],
+            },
+          },
+          {
+            $inc: { usedCount: 1 },
+          },
+          { session }
+        );
+
+        if (usageResult.modifiedCount !== 1) {
+          throw new Error("COUPON_UNAVAILABLE");
+        }
+
+        appliedCouponCode = coupon.code;
+      }
+
+      // STEP 6: Calculate final amount
+      const totalAmount = Number(
+        (subtotal - discountAmount).toFixed(2)
+      );
+
+      // STEP 7: Create order
       const orders = await Order.create(
         [
           {
@@ -131,8 +248,9 @@ export const placeOrder = async (
             items: orderItems,
             shippingAddress,
             subtotal,
-            discountAmount: 0,
-            totalAmount: subtotal,
+            discountAmount,
+            totalAmount,
+            couponCode: appliedCouponCode,
             paymentMethod: "COD",
             paymentStatus: "pending",
             orderStatus: "placed",
@@ -144,7 +262,7 @@ export const placeOrder = async (
 
       createdOrder = orders[0];
 
-      // Clear the customer's cart only after order creation
+      // STEP 8: Clear cart after successful checkout
       cart.items = [];
       await cart.save({ session });
     });
@@ -154,54 +272,78 @@ export const placeOrder = async (
       message: "Order placed successfully!",
       order: createdOrder,
     });
+
   } catch (error) {
     console.error("Place order error:", error);
 
     const errorMessage =
       error instanceof Error ? error.message : "UNKNOWN_ERROR";
 
-    if (errorMessage === "CART_EMPTY") {
-      res.status(400).json({
-        success: false,
+    const errors: Record<
+      string,
+      { status: number; message: string }
+    > = {
+      CART_EMPTY: {
+        status: 400,
         message: "Your cart is empty.",
-      });
-      return;
-    }
-
-    if (errorMessage === "INSUFFICIENT_STOCK") {
-      res.status(409).json({
-        success: false,
-        message: "Insufficient stock. Please update your cart.",
-      });
-      return;
-    }
-
-    if (errorMessage === "PRODUCT_NOT_FOUND") {
-      res.status(404).json({
-        success: false,
-        message: "A product in your cart no longer exists.",
-      });
-      return;
-    }
-
-    if (errorMessage === "INVALID_CART_QUANTITY") {
-      res.status(400).json({
-        success: false,
+      },
+      INVALID_CART_QUANTITY: {
+        status: 400,
         message: "Your cart contains an invalid quantity.",
-      });
-      return;
-    }
+      },
+      PRODUCT_NOT_FOUND: {
+        status: 404,
+        message: "A product in your cart no longer exists.",
+      },
+      INSUFFICIENT_STOCK: {
+        status: 409,
+        message: "Insufficient stock. Please update your cart.",
+      },
+      COUPON_NOT_FOUND: {
+        status: 404,
+        message: "Coupon code does not exist.",
+      },
+      COUPON_INACTIVE: {
+        status: 400,
+        message: "This coupon is deactivated.",
+      },
+      COUPON_EXPIRED: {
+        status: 400,
+        message: "This coupon has expired.",
+      },
+      COUPON_LIMIT_REACHED: {
+        status: 400,
+        message: "This coupon has reached its usage limit.",
+      },
+      COUPON_MINIMUM_NOT_MET: {
+        status: 400,
+        message: "Your order does not meet the minimum amount for this coupon.",
+      },
+      COUPON_UNAVAILABLE: {
+        status: 409,
+        message: "This coupon is no longer available.",
+      },
+    };
 
-    res.status(500).json({
+    const knownError = errors[errorMessage];
+
+    res.status(knownError?.status ?? 500).json({
       success: false,
-      message: "Server error while placing order.",
+      message:
+        knownError?.message ??
+        "Server error while placing order.",
     });
+
   } finally {
     await session.endSession();
   }
 };
 
-// GET CUSTOMER ORDER HISTORY
+
+// ======================================================
+// 2. GET CUSTOMER ORDER HISTORY
+// ======================================================
+
 export const getMyOrders = async (
   req: Request,
   res: Response
@@ -217,14 +359,16 @@ export const getMyOrders = async (
       return;
     }
 
-    const orders = await Order.find({ user: userId })
-      .sort({ createdAt: -1 });
+    const orders = await Order.find({
+      user: userId,
+    }).sort({ createdAt: -1 });
 
     res.status(200).json({
       success: true,
       count: orders.length,
       orders,
     });
+
   } catch (error) {
     console.error("Get customer orders error:", error);
 
@@ -235,7 +379,11 @@ export const getMyOrders = async (
   }
 };
 
-// GET ONE CUSTOMER ORDER
+
+// ======================================================
+// 3. GET ONE CUSTOMER ORDER
+// ======================================================
+
 export const getMyOrderById = async (
   req: Request,
   res: Response
@@ -260,7 +408,7 @@ export const getMyOrderById = async (
       return;
     }
 
-    // Customers can only access their own orders
+    // Customers can only view their own orders
     const order = await Order.findOne({
       _id: id,
       user: userId,
@@ -278,6 +426,7 @@ export const getMyOrderById = async (
       success: true,
       order,
     });
+
   } catch (error) {
     console.error("Get order details error:", error);
 
@@ -288,7 +437,11 @@ export const getMyOrderById = async (
   }
 };
 
-// CUSTOMER REQUESTS ORDER CANCELLATION
+
+// ======================================================
+// 4. CUSTOMER REQUESTS ORDER CANCELLATION
+// ======================================================
+
 export const requestOrderCancellation = async (
   req: Request,
   res: Response
@@ -326,7 +479,6 @@ export const requestOrderCancellation = async (
       return;
     }
 
-    // Customer can only access their own order
     const order = await Order.findOne({
       _id: id,
       user: userId,
@@ -376,6 +528,7 @@ export const requestOrderCancellation = async (
       message: "Cancellation request submitted successfully!",
       order,
     });
+
   } catch (error) {
     console.error("Cancellation request error:", error);
 
@@ -386,7 +539,11 @@ export const requestOrderCancellation = async (
   }
 };
 
-// ADMIN: VIEW PENDING CANCELLATION REQUESTS
+
+// ======================================================
+// 5. ADMIN: GET PENDING CANCELLATION REQUESTS
+// ======================================================
+
 export const getPendingCancellationRequests = async (
   req: Request,
   res: Response
@@ -403,6 +560,7 @@ export const getPendingCancellationRequests = async (
       count: orders.length,
       orders,
     });
+
   } catch (error) {
     console.error("Get cancellation requests error:", error);
 
@@ -414,7 +572,10 @@ export const getPendingCancellationRequests = async (
 };
 
 
-// ADMIN: APPROVE OR REJECT CANCELLATION REQUEST
+// ======================================================
+// 6. ADMIN: APPROVE OR REJECT CANCELLATION
+// ======================================================
+
 export const reviewCancellationRequest = async (
   req: Request,
   res: Response
@@ -449,7 +610,10 @@ export const reviewCancellationRequest = async (
 
   if (
     adminNote !== undefined &&
-    (typeof adminNote !== "string" || adminNote.length > 500)
+    (
+      typeof adminNote !== "string" ||
+      adminNote.length > 500
+    )
   ) {
     res.status(400).json({
       success: false,
@@ -464,13 +628,14 @@ export const reviewCancellationRequest = async (
     let reviewedOrder: InstanceType<typeof Order> | null = null;
 
     await session.withTransaction(async () => {
+
       const order = await Order.findById(id).session(session);
 
       if (!order) {
         throw new Error("ORDER_NOT_FOUND");
       }
 
-      // Find an outstanding cancellation request
+      // Find a pending cancellation request
       const requestIndex = order.cancellationHistory.findIndex(
         (request) => request.status === "requested"
       );
@@ -483,12 +648,12 @@ export const reviewCancellationRequest = async (
         order.cancellationHistory[requestIndex];
 
       if (action === "approve") {
-        // Only placed or processing orders can be cancelled
+
         if (!["placed", "processing"].includes(order.orderStatus)) {
           throw new Error("ORDER_NOT_CANCELLABLE");
         }
 
-        // Restore stock for every purchased product
+        // Restore purchased stock
         for (const item of order.items) {
           const stockResult = await Product.updateOne(
             { _id: item.product },
@@ -503,14 +668,29 @@ export const reviewCancellationRequest = async (
 
         order.orderStatus = "cancelled";
 
-        // A previously paid order requires refund processing
+        // Mark refund as pending for previously paid orders
         if (order.paymentStatus === "paid") {
           order.paymentStatus = "refund_pending";
         }
 
+        // Release coupon usage after approved cancellation
+        if (order.couponCode) {
+          await Coupon.updateOne(
+            {
+              code: order.couponCode,
+              usedCount: { $gt: 0 },
+            },
+            {
+              $inc: { usedCount: -1 },
+            },
+            { session }
+          );
+        }
+
         cancellationRequest.status = "approved";
+
       } else {
-        // Rejection does not change stock or order status
+        // Rejection does not restore stock or change order status
         cancellationRequest.status = "rejected";
       }
 
@@ -536,13 +716,17 @@ export const reviewCancellationRequest = async (
           : "Cancellation request rejected successfully.",
       order: reviewedOrder,
     });
+
   } catch (error) {
     console.error("Review cancellation error:", error);
 
     const errorMessage =
       error instanceof Error ? error.message : "UNKNOWN_ERROR";
 
-    const errors: Record<string, { status: number; message: string }> = {
+    const errors: Record<
+      string,
+      { status: number; message: string }
+    > = {
       ORDER_NOT_FOUND: {
         status: 404,
         message: "Order not found.",
@@ -569,7 +753,139 @@ export const reviewCancellationRequest = async (
         knownError?.message ??
         "Server error while reviewing cancellation request.",
     });
+
   } finally {
     await session.endSession();
+  }
+};
+
+
+// ======================================================
+// 7. ADMIN: GET ALL ORDERS
+// ======================================================
+
+export const getAllOrders = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const orders = await Order.find()
+      .populate("user", "name email")
+      .sort({ createdAt: -1 });
+
+    res.status(200).json({
+      success: true,
+      count: orders.length,
+      orders,
+    });
+
+  } catch (error) {
+    console.error("Get all orders error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Server error while fetching orders.",
+    });
+  }
+};
+
+
+// ======================================================
+// 8. ADMIN: UPDATE ORDER STATUS
+// ======================================================
+
+export const updateOrderStatus = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const { orderStatus } = req.body;
+
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid order ID.",
+      });
+      return;
+    }
+
+    const allowedStatuses = [
+      "processing",
+      "shipped",
+      "delivered",
+    ];
+
+    
+if (
+  typeof orderStatus !== "string" ||
+  (
+    orderStatus !== "processing" &&
+    orderStatus !== "shipped" &&
+    orderStatus !== "delivered"
+  )
+) {
+  res.status(400).json({
+    success: false,
+    message: "Status must be processing, shipped or delivered.",
+  });
+  return;
+}
+
+
+    const order = await Order.findById(id);
+
+    if (!order) {
+      res.status(404).json({
+        success: false,
+        message: "Order not found.",
+      });
+      return;
+    }
+
+    if (order.orderStatus === "cancelled") {
+      res.status(400).json({
+        success: false,
+        message: "Cancelled orders cannot be updated.",
+      });
+      return;
+    }
+
+    // Enforce valid order status progression
+    const allowedTransitions: Record<string, string[]> = {
+      placed: ["processing"],
+      processing: ["shipped"],
+      shipped: ["delivered"],
+      delivered: [],
+      cancelled: [],
+    };
+
+    if (
+      !allowedTransitions[order.orderStatus].includes(orderStatus)
+    ) {
+      res.status(400).json({
+        success: false,
+        message: `Cannot change order status from ${order.orderStatus} to ${orderStatus}.`,
+      });
+      return;
+    }
+
+    order.orderStatus = orderStatus;
+
+    await order.save();
+
+    res.status(200).json({
+      success: true,
+      message: "Order status updated successfully!",
+      order,
+    });
+
+  } catch (error) {
+    console.error("Update order status error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Server error while updating order status.",
+    });
   }
 };
