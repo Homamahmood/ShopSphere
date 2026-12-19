@@ -26,6 +26,7 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [cartCount, setCartCount] = useState(0);
+const [addingProduct, setAddingProduct] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchProducts = async () => {
@@ -66,6 +67,46 @@ export default function Home() {
       return matchesCategory && matchesSearch;
     });
   }, [products, category, search]);
+
+  const handleAddToCart = async (productId: string) => {
+  const token = localStorage.getItem("token");
+
+  if (!token) {
+    window.location.href = "/login";
+    return;
+  }
+
+  try {
+    setAddingProduct(productId);
+
+    const response = await fetch(`${API_URL}/cart`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        productId,
+        quantity: 1,
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      throw new Error(data.message || "Unable to add product to cart.");
+    }
+
+    setCartCount(data.cart.totalItems);
+    alert("Product added to cart!");
+  } catch (err) {
+    alert(
+      err instanceof Error ? err.message : "Something went wrong."
+    );
+  } finally {
+    setAddingProduct(null);
+  }
+};
 
   return (
     <div className="min-h-screen bg-white text-gray-900">
@@ -278,12 +319,14 @@ export default function Home() {
                       </p>
 
                       <button
-                        disabled={product.stock <= 0}
-                        onClick={() => alert("Login and cart integration will be added next.")}
-                        className="mt-4 w-full rounded-full bg-violet-700 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-800 disabled:cursor-not-allowed disabled:bg-gray-400"
-                      >
-                        + Add to Cart
-                      </button>
+  disabled={product.stock <= 0 || addingProduct === product._id}
+  onClick={() => handleAddToCart(product._id)}
+  className="mt-4 w-full rounded-full bg-violet-700 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-800 disabled:cursor-not-allowed disabled:bg-gray-400"
+>
+  {addingProduct === product._id
+    ? "Adding..."
+    : "+ Add to Cart"}
+</button>
                     </div>
                   </article>
                 ))}
