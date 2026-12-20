@@ -135,6 +135,21 @@ export default function AdminDashboard() {
             <a href="/" className="rounded-full border px-5 py-2 font-semibold">
               View Store
             </a>
+
+            <a
+              href="/admin/products"
+              className="rounded-full bg-purple-700 px-5 py-2 font-semibold text-white"
+            >
+              Manage Products
+            </a>
+
+            <a
+              href="/admin/coupons"
+              className="rounded-full bg-purple-700 px-5 py-2 font-semibold text-white"
+            >
+              Manage Coupons
+            </a>
+
             <button
               onClick={() => {
                 localStorage.removeItem("token");

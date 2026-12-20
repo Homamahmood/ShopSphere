@@ -23,12 +23,18 @@ const createAdmin = async () => {
       );
     }
 
-    // Check whether admin already exists
-    const existingAdmin = await User.findOne({ email });
+    // Check whether an account with this email already exists
+    const existingUser = await User.findOne({ email });
 
-    if (existingAdmin) {
-      console.log("Admin account already exists.");
-      return;
+    if (existingUser) {
+      if (existingUser.role === "admin") {
+        console.log("Admin account already exists.");
+        return;
+      }
+
+      throw new Error(
+        "This email already belongs to a customer account. Use a different admin email."
+      );
     }
 
     // Hash admin password

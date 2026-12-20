@@ -14,6 +14,7 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [role, setRole] = useState<"customer" | "admin">("customer");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -21,13 +22,20 @@ export default function RegisterPage() {
     e.preventDefault();
     setError("");
 
+    if (role === "admin") {
+      setError(
+        "Admin accounts can only be created through authorised admin setup."
+      );
+      return;
+    }
+
     if (password !== confirmPassword) {
       setError("Passwords do not match.");
       return;
     }
 
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters.");
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters.");
       return;
     }
 
@@ -46,12 +54,6 @@ export default function RegisterPage() {
 
       if (!response.ok) {
         throw new Error(data.message || "Registration failed.");
-      }
-
-      const token = data.token || data.accessToken;
-
-      if (token) {
-        localStorage.setItem("token", token);
       }
 
       if (data.user) {
@@ -119,7 +121,7 @@ export default function RegisterPage() {
             <input
               type="password"
               required
-              minLength={6}
+              minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Create a password"
@@ -139,6 +141,30 @@ export default function RegisterPage() {
               placeholder="Confirm your password"
               className="w-full border border-gray-300 rounded-lg px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-500"
             />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Register As
+            </label>
+
+            <select
+              value={role}
+              onChange={(e) =>
+                setRole(e.target.value as "customer" | "admin")
+              }
+              className="w-full border border-gray-300 rounded-lg px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-500"
+            >
+              <option value="customer">Customer</option>
+<option value="admin" disabled>
+  Admin (Only available through authorised setup)
+</option>
+            </select>
+
+            <p className="text-xs text-gray-500 mt-2">
+              Customer accounts are available for public registration.
+              Admin accounts require authorised setup.
+            </p>
           </div>
 
           {error && (

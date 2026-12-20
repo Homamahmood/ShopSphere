@@ -23,11 +23,16 @@ export default function Home() {
   const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
+  const [sortOrder, setSortOrder] = useState("default");
+  const [currentPage, setCurrentPage] = useState(1);
+  const productsPerPage = 8;
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [cartCount, setCartCount] = useState(0);
-const [addingProduct, setAddingProduct] = useState<string | null>(null);
+  const [addingProduct, setAddingProduct] = useState<string | null>(null);
 
+  // Fetch products
   useEffect(() => {
     const fetchProducts = async () => {
       try {
@@ -56,8 +61,77 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
     fetchProducts();
   }, []);
 
+  // Load existing cart count
+  useEffect(() => {
+    const fetchCartCount = async () => {
+      const token = localStorage.getItem("token");
+
+      if (!token) return;
+
+      try {
+        const response = await fetch(`${API_URL}/cart`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+
+        const data = await response.json();
+
+        if (response.ok && data.success) {
+          setCartCount(data.cart.totalItems);
+        }
+      } catch (error) {
+        console.error("Unable to load cart count:", error);
+      }
+    };
+
+    fetchCartCount();
+  }, []);
+
+  // Add product to cart
+  const handleAddToCart = async (productId: string) => {
+    const token = localStorage.getItem("token");
+
+    if (!token) {
+      window.location.href = "/login";
+      return;
+    }
+
+    try {
+      setAddingProduct(productId);
+
+      const response = await fetch(`${API_URL}/cart`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          productId,
+          quantity: 1,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to add product to cart.");
+      }
+
+      setCartCount(data.cart.totalItems);
+      alert("Product added to cart!");
+    } catch (err) {
+      alert(
+        err instanceof Error ? err.message : "Something went wrong."
+      );
+    } finally {
+      setAddingProduct(null);
+    }
+  };
+
+  // Search, category filtering and sorting
   const filteredProducts = useMemo(() => {
-    return products.filter((product) => {
+    let result = products.filter((product) => {
       const matchesCategory =
         category === "All" || product.category === category;
 
@@ -66,47 +140,25 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
 
       return matchesCategory && matchesSearch;
     });
-  }, [products, category, search]);
 
-  const handleAddToCart = async (productId: string) => {
-  const token = localStorage.getItem("token");
-
-  if (!token) {
-    window.location.href = "/login";
-    return;
-  }
-
-  try {
-    setAddingProduct(productId);
-
-    const response = await fetch(`${API_URL}/cart`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        productId,
-        quantity: 1,
-      }),
-    });
-
-    const data = await response.json();
-
-    if (!response.ok || !data.success) {
-      throw new Error(data.message || "Unable to add product to cart.");
+    if (sortOrder === "low-high") {
+      result.sort((a, b) => a.price - b.price);
+    } else if (sortOrder === "high-low") {
+      result.sort((a, b) => b.price - a.price);
     }
 
-    setCartCount(data.cart.totalItems);
-    alert("Product added to cart!");
-  } catch (err) {
-    alert(
-      err instanceof Error ? err.message : "Something went wrong."
-    );
-  } finally {
-    setAddingProduct(null);
-  }
-};
+    return result;
+  }, [products, category, search, sortOrder]);
+
+  // Pagination
+  const totalPages = Math.ceil(
+    filteredProducts.length / productsPerPage
+  );
+
+  const paginatedProducts = filteredProducts.slice(
+    (currentPage - 1) * productsPerPage,
+    currentPage * productsPerPage
+  );
 
   return (
     <div className="min-h-screen bg-white text-gray-900">
@@ -116,7 +168,10 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
 
       <header className="sticky top-0 z-50 border-b border-gray-100 bg-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-5 px-5 py-4">
-          <a href="#" className="text-2xl font-extrabold tracking-tight text-violet-700">
+          <a
+            href="#"
+            className="text-2xl font-extrabold tracking-tight text-violet-700"
+          >
             Shop<span className="text-gray-900">Sphere.</span>
           </a>
 
@@ -128,15 +183,24 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
           </nav>
 
           <div className="flex items-center gap-3">
-            <a href="/login" className="hidden text-sm font-semibold hover:text-violet-700 sm:block">
+            <a
+              href="/login"
+              className="hidden text-sm font-semibold hover:text-violet-700 sm:block"
+            >
               Login
             </a>
 
-            <a href="/register" className="hidden rounded-full bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 sm:block">
+            <a
+              href="/register"
+              className="hidden rounded-full bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 sm:block"
+            >
               Sign Up
             </a>
 
-            <a href="/cart" className="rounded-full bg-gray-100 px-4 py-2.5 text-sm font-semibold hover:bg-violet-100">
+            <a
+              href="/cart"
+              className="rounded-full bg-gray-100 px-4 py-2.5 text-sm font-semibold hover:bg-violet-100"
+            >
               🛒 Cart ({cartCount})
             </a>
           </div>
@@ -144,6 +208,7 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
       </header>
 
       <main>
+        {/* Hero section */}
         <section className="mx-auto max-w-7xl px-5 py-12 md:py-20">
           <div className="grid items-center gap-10 overflow-hidden rounded-3xl bg-violet-50 p-8 md:grid-cols-2 md:p-16">
             <div>
@@ -161,7 +226,10 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
                 a smarter shopping experience with ShopSphere.
               </p>
 
-              <a href="#products" className="mt-8 inline-block rounded-full bg-violet-700 px-8 py-4 font-semibold text-white shadow-lg shadow-violet-200 transition hover:-translate-y-1 hover:bg-violet-800">
+              <a
+                href="#products"
+                className="mt-8 inline-block rounded-full bg-violet-700 px-8 py-4 font-semibold text-white shadow-lg shadow-violet-200 transition hover:-translate-y-1 hover:bg-violet-800"
+              >
                 Explore Products →
               </a>
 
@@ -192,12 +260,18 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
           </div>
         </section>
 
-        <section id="categories" className="mx-auto max-w-7xl px-5 py-10">
+        {/* Categories */}
+        <section
+          id="categories"
+          className="mx-auto max-w-7xl px-5 py-10"
+        >
           <div className="mb-7">
             <p className="text-sm font-bold uppercase tracking-widest text-violet-700">
               Browse collections
             </p>
-            <h2 className="mt-2 text-3xl font-extrabold">Shop by Category</h2>
+            <h2 className="mt-2 text-3xl font-extrabold">
+              Shop by Category
+            </h2>
           </div>
 
           <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -211,6 +285,7 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
                 key={item.name}
                 onClick={() => {
                   setCategory(item.name);
+                  setCurrentPage(1);
                   document.getElementById("products")?.scrollIntoView({
                     behavior: "smooth",
                   });
@@ -226,13 +301,19 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
           </div>
         </section>
 
-        <section id="products" className="mx-auto max-w-7xl px-5 py-16">
+        {/* Products */}
+        <section
+          id="products"
+          className="mx-auto max-w-7xl px-5 py-16"
+        >
           <div className="mb-8 flex flex-col justify-between gap-5 md:flex-row md:items-end">
             <div>
               <p className="text-sm font-bold uppercase tracking-widest text-violet-700">
                 Handpicked for you
               </p>
-              <h2 className="mt-2 text-3xl font-extrabold">Featured Products</h2>
+              <h2 className="mt-2 text-3xl font-extrabold">
+                Featured Products
+              </h2>
               <p className="mt-2 text-gray-500">
                 Find something you will love.
               </p>
@@ -241,17 +322,36 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
             <input
               type="search"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setCurrentPage(1);
+              }}
               placeholder="Search products..."
               className="w-full rounded-full border border-gray-200 px-5 py-3 outline-none transition focus:border-violet-600 md:max-w-xs"
             />
+
+            <select
+              value={sortOrder}
+              onChange={(e) => {
+                setSortOrder(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="w-full rounded-full border border-gray-200 px-5 py-3 outline-none focus:border-violet-600 md:max-w-xs"
+            >
+              <option value="default">Default sorting</option>
+              <option value="low-high">Price: Low to High</option>
+              <option value="high-low">Price: High to Low</option>
+            </select>
           </div>
 
           <div className="mb-8 flex flex-wrap gap-3">
             {categories.map((item) => (
               <button
                 key={item}
-                onClick={() => setCategory(item)}
+                onClick={() => {
+                  setCategory(item);
+                  setCurrentPage(1);
+                }}
                 className={`rounded-full px-5 py-2 text-sm font-semibold transition ${
                   category === item
                     ? "bg-violet-700 text-white"
@@ -278,7 +378,7 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
           {!loading && !error && (
             <>
               <div className="grid grid-cols-2 gap-5 md:grid-cols-3 lg:grid-cols-4">
-                {filteredProducts.map((product) => (
+                {paginatedProducts.map((product) => (
                   <article
                     key={product._id}
                     className="group overflow-hidden rounded-2xl border border-gray-100 bg-white transition hover:-translate-y-1 hover:shadow-xl"
@@ -310,23 +410,30 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
                         ₹{product.price.toLocaleString("en-IN")}
                       </p>
 
-                      <p className={`mt-1 text-xs font-semibold ${
-                        product.stock > 0 ? "text-green-600" : "text-red-600"
-                      }`}>
+                      <p
+                        className={`mt-1 text-xs font-semibold ${
+                          product.stock > 0
+                            ? "text-green-600"
+                            : "text-red-600"
+                        }`}
+                      >
                         {product.stock > 0
                           ? `${product.stock} available`
                           : "Out of stock"}
                       </p>
 
                       <button
-  disabled={product.stock <= 0 || addingProduct === product._id}
-  onClick={() => handleAddToCart(product._id)}
-  className="mt-4 w-full rounded-full bg-violet-700 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-800 disabled:cursor-not-allowed disabled:bg-gray-400"
->
-  {addingProduct === product._id
-    ? "Adding..."
-    : "+ Add to Cart"}
-</button>
+                        disabled={
+                          product.stock <= 0 ||
+                          addingProduct === product._id
+                        }
+                        onClick={() => handleAddToCart(product._id)}
+                        className="mt-4 w-full rounded-full bg-violet-700 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-800 disabled:cursor-not-allowed disabled:bg-gray-400"
+                      >
+                        {addingProduct === product._id
+                          ? "Adding..."
+                          : "+ Add to Cart"}
+                      </button>
                     </div>
                   </article>
                 ))}
@@ -337,10 +444,42 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
                   No products found. Try another search.
                 </p>
               )}
+
+              {/* Pagination */}
+              {totalPages > 1 && (
+                <div className="mt-10 flex items-center justify-center gap-4">
+                  <button
+                    onClick={() =>
+                      setCurrentPage((prev) => Math.max(prev - 1, 1))
+                    }
+                    disabled={currentPage === 1}
+                    className="rounded-full bg-gray-100 px-5 py-2 font-semibold disabled:opacity-40"
+                  >
+                    Previous
+                  </button>
+
+                  <span className="text-sm font-semibold text-gray-600">
+                    Page {currentPage} of {totalPages}
+                  </span>
+
+                  <button
+                    onClick={() =>
+                      setCurrentPage((prev) =>
+                        Math.min(prev + 1, totalPages)
+                      )
+                    }
+                    disabled={currentPage === totalPages}
+                    className="rounded-full bg-violet-700 px-5 py-2 font-semibold text-white disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
             </>
           )}
         </section>
 
+        {/* Benefits */}
         <section className="border-y border-gray-100 bg-gray-50">
           <div className="mx-auto grid max-w-7xl gap-8 px-5 py-12 text-center sm:grid-cols-3">
             <div>
@@ -370,6 +509,7 @@ const [addingProduct, setAddingProduct] = useState<string | null>(null);
         </section>
       </main>
 
+      {/* Footer */}
       <footer id="about" className="bg-gray-950 px-5 py-12 text-white">
         <div className="mx-auto flex max-w-7xl flex-col justify-between gap-8 md:flex-row">
           <div>
