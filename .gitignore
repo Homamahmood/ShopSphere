@@ -24,3 +24,7 @@ Thumbs.db
 
 # Editor settings
 .vscode/
+
+# Uploaded product images
+backend/uploads/*
+!backend/uploads/.gitkeep

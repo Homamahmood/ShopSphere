@@ -35,6 +35,7 @@ export default function AdminProductsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [selectedImage, setSelectedImage] = useState<File | null>(null);
 
   const getToken = () => localStorage.getItem("token");
 
@@ -89,8 +90,34 @@ export default function AdminProductsPage() {
   const resetForm = () => {
     setForm(emptyForm);
     setEditingId(null);
+    setSelectedImage(null);
   };
 
+  // Upload image to backend
+  const uploadImage = async (token: string): Promise<string | null> => {
+    if (!selectedImage) return null;
+
+    const imageData = new FormData();
+    imageData.append("image", selectedImage);
+
+    const response = await fetch(`${API_URL}/uploads/product-image`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: imageData,
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      throw new Error(data.message || "Image upload failed.");
+    }
+
+    return data.imageUrl;
+  };
+
+  // CREATE OR UPDATE PRODUCT
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setMessage("");
@@ -127,9 +154,26 @@ export default function AdminProductsPage() {
       return;
     }
 
+    if (selectedImage && selectedImage.size > 5 * 1024 * 1024) {
+      setMessage("Image size must not exceed 5 MB.");
+      return;
+    }
+
     setSaving(true);
 
     try {
+      // Upload selected image first
+      const uploadedImageUrl = await uploadImage(token);
+
+      // Combine existing URLs and uploaded image
+      const finalPayload = {
+        ...payload,
+        images: [
+          ...payload.images,
+          ...(uploadedImageUrl ? [uploadedImageUrl] : []),
+        ],
+      };
+
       const url = editingId
         ? `${API_URL}/products/${editingId}`
         : `${API_URL}/products`;
@@ -140,7 +184,7 @@ export default function AdminProductsPage() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(finalPayload),
       });
 
       const data = await response.json();
@@ -166,6 +210,7 @@ export default function AdminProductsPage() {
     }
   };
 
+  // EDIT PRODUCT
   const handleEdit = (product: Product) => {
     setEditingId(product._id);
 
@@ -178,9 +223,12 @@ export default function AdminProductsPage() {
       images: product.images?.join(", ") || "",
     });
 
+    setSelectedImage(null);
+
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  // DELETE PRODUCT
   const handleDelete = async (id: string) => {
     if (!window.confirm("Are you sure you want to delete this product?")) {
       return;
@@ -219,6 +267,8 @@ export default function AdminProductsPage() {
   return (
     <main className="min-h-screen bg-gray-100 p-6">
       <div className="mx-auto max-w-6xl">
+
+        {/* HEADER */}
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold text-gray-900">
@@ -243,12 +293,14 @@ export default function AdminProductsPage() {
           </div>
         )}
 
+        {/* PRODUCT FORM */}
         <section className="mb-10 rounded-xl bg-white p-6 shadow">
           <h2 className="mb-5 text-xl font-bold text-gray-900">
             {editingId ? "Edit Product" : "Add New Product"}
           </h2>
 
           <form onSubmit={handleSubmit} className="space-y-4">
+
             <div>
               <label className="mb-1 block font-medium text-gray-700">
                 Product Name
@@ -326,6 +378,7 @@ export default function AdminProductsPage() {
               </div>
             </div>
 
+            {/* EXISTING IMAGE URL OPTION */}
             <div>
               <label className="mb-1 block font-medium text-gray-700">
                 Image URLs (comma-separated, optional)
@@ -337,6 +390,32 @@ export default function AdminProductsPage() {
                 className="w-full rounded-lg border p-3"
                 placeholder="https://example.com/image.jpg"
               />
+            </div>
+
+            {/* IMAGE FILE UPLOAD */}
+            <div>
+              <label className="mb-1 block font-medium text-gray-700">
+                Upload Product Image (JPG, PNG or WEBP)
+              </label>
+
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) =>
+                  setSelectedImage(e.target.files?.[0] || null)
+                }
+                className="w-full rounded-lg border p-3"
+              />
+
+              {selectedImage && (
+                <p className="mt-2 text-sm text-green-600">
+                  Selected: {selectedImage.name}
+                </p>
+              )}
+
+              <p className="mt-1 text-sm text-gray-500">
+                Maximum image size: 5 MB.
+              </p>
             </div>
 
             <div className="flex flex-wrap gap-3">
@@ -365,6 +444,7 @@ export default function AdminProductsPage() {
           </form>
         </section>
 
+        {/* PRODUCT LIST */}
         <section className="rounded-xl bg-white p-6 shadow">
           <h2 className="mb-5 text-xl font-bold text-gray-900">
             All Products ({products.length})
@@ -393,12 +473,15 @@ export default function AdminProductsPage() {
                       <td className="p-3 font-medium text-gray-900">
                         {product.name}
                       </td>
+
                       <td className="p-3 text-gray-700">
                         {product.category}
                       </td>
+
                       <td className="p-3 text-gray-700">
                         ₹{product.price}
                       </td>
+
                       <td className="p-3 text-gray-700">
                         <span
                           className={
@@ -410,6 +493,7 @@ export default function AdminProductsPage() {
                           {product.stock}
                         </span>
                       </td>
+
                       <td className="p-3">
                         <div className="flex gap-2">
                           <button
@@ -434,6 +518,7 @@ export default function AdminProductsPage() {
             </div>
           )}
         </section>
+
       </div>
     </main>
   );
