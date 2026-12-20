@@ -11,13 +11,7 @@ export const createProduct = async (
   try {
     const { name, description, price, category, stock, images } = req.body;
 
-    // Validate required fields
-    if (
-      !name ||
-      !description ||
-      price === undefined ||
-      !category
-    ) {
+    if (!name || !description || price === undefined || !category) {
       res.status(400).json({
         success: false,
         message: "Please provide name, description, price and category.",
@@ -52,10 +46,7 @@ export const createProduct = async (
       return;
     }
 
-    if (
-      stock !== undefined &&
-      (!Number.isInteger(stock) || stock < 0)
-    ) {
+    if (stock !== undefined && (!Number.isInteger(stock) || stock < 0)) {
       res.status(400).json({
         success: false,
         message: "Stock must be a non-negative whole number.",
@@ -91,7 +82,6 @@ export const createProduct = async (
     });
   } catch (error) {
     console.error("Create product error:", error);
-
     res.status(500).json({
       success: false,
       message: "Server error while creating product.",
@@ -99,22 +89,102 @@ export const createProduct = async (
   }
 };
 
-// GET ALL PRODUCTS (Public)
+// GET ALL PRODUCTS (Public) - Search, Filter, Sort and Pagination
 export const getProducts = async (
   req: Request,
   res: Response
 ): Promise<void> => {
   try {
-    const products = await Product.find().sort({ createdAt: -1 });
+    const page = Number(req.query.page ?? 1);
+    const limit = Number(req.query.limit ?? 12);
+    const search = String(req.query.search ?? "").trim();
+    const category = String(req.query.category ?? "").trim();
+    const sortBy = String(req.query.sort ?? "newest");
+
+    // Validate pagination
+    if (
+      !Number.isInteger(page) ||
+      page < 1 ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "Page must be positive and limit must be between 1 and 100.",
+      });
+      return;
+    }
+
+    // Build product filter
+    const filter: Record<string, unknown> = {};
+
+    if (search) {
+      const escapedSearch = search.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&"
+      );
+
+      filter.$or = [
+        { name: { $regex: escapedSearch, $options: "i" } },
+        { description: { $regex: escapedSearch, $options: "i" } },
+      ];
+    }
+
+    if (category && category.toLowerCase() !== "all") {
+      const escapedCategory = category.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&"
+      );
+
+      filter.category = {
+        $regex: `^${escapedCategory}$`,
+        $options: "i",
+      };
+    }
+
+    // Sorting options
+    const sortOptions: Record<string, Record<string, 1 | -1>> = {
+      newest: { createdAt: -1 },
+      oldest: { createdAt: 1 },
+      price_asc: { price: 1 },
+      price_desc: { price: -1 },
+      name_asc: { name: 1 },
+      name_desc: { name: -1 },
+    };
+
+    const sort = sortOptions[sortBy];
+
+    if (!sort) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid sort option.",
+      });
+      return;
+    }
+
+    const skip = (page - 1) * limit;
+
+    // Fetch products and total count together
+    const [products, totalProducts] = await Promise.all([
+      Product.find(filter)
+        .sort(sort)
+        .skip(skip)
+        .limit(limit),
+      Product.countDocuments(filter),
+    ]);
 
     res.status(200).json({
       success: true,
       count: products.length,
+      totalProducts,
+      totalPages: Math.ceil(totalProducts / limit),
+      currentPage: page,
+      limit,
       products,
     });
   } catch (error) {
     console.error("Get products error:", error);
-
     res.status(500).json({
       success: false,
       message: "Server error while fetching products.",
@@ -154,7 +224,6 @@ export const getProductById = async (
     });
   } catch (error) {
     console.error("Get product error:", error);
-
     res.status(500).json({
       success: false,
       message: "Server error while fetching product.",
@@ -272,7 +341,6 @@ export const updateProduct = async (
     });
   } catch (error) {
     console.error("Update product error:", error);
-
     res.status(500).json({
       success: false,
       message: "Server error while updating product.",
@@ -312,7 +380,6 @@ export const deleteProduct = async (
     });
   } catch (error) {
     console.error("Delete product error:", error);
-
     res.status(500).json({
       success: false,
       message: "Server error while deleting product.",
@@ -341,11 +408,9 @@ export const getLowStockProducts = async (
     });
   } catch (error) {
     console.error("Get low-stock products error:", error);
-
     res.status(500).json({
       success: false,
       message: "Server error while fetching low-stock products.",
     });
   }
 };
-
