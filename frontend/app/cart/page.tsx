@@ -267,12 +267,12 @@ export default function CartPage() {
                 Shipping and applicable discounts are calculated at checkout.
               </p>
 
-              <button
-                disabled
-                className="mt-6 w-full rounded-full bg-violet-700 py-3 font-semibold text-white opacity-60"
-              >
-                Checkout (Coming Next)
-              </button>
+              <a
+  href="/checkout"
+  className="mt-6 block w-full rounded-full bg-violet-700 py-3 text-center font-semibold text-white hover:bg-violet-800"
+>
+  Proceed to Checkout
+</a>
             </aside>
           </div>
         )}
