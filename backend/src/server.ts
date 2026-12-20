@@ -13,6 +13,7 @@ import wishlistRoutes from "./routes/wishlistRoutes";
 import reviewRoutes from "./routes/reviewRoutes";
 import path from "path";
 import uploadRoutes from "./routes/uploadRoutes";
+import customerRoutes from "./routes/customerRoutes";
 
 dotenv.config();
 
@@ -32,6 +33,7 @@ app.use("/api/analytics", analyticsRoutes);
 app.use("/api/wishlist", wishlistRoutes);
 app.use("/api/reviews", reviewRoutes);
 app.use("/api/uploads", uploadRoutes);
+app.use("/api/customers", customerRoutes);
 
 // Welcome route
 app.get("/", (req, res) => {

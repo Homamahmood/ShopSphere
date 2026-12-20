@@ -149,7 +149,12 @@ export default function AdminDashboard() {
             >
               Manage Coupons
             </a>
-
+<a
+  href="/admin/customers"
+  className="rounded-full bg-purple-700 px-5 py-2 font-semibold text-white"
+>
+  Manage Customers
+</a>
             <button
               onClick={() => {
                 localStorage.removeItem("token");
