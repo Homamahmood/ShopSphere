@@ -9,7 +9,14 @@ const connectDB = async (): Promise<void> => {
       throw new Error("MONGODB_URI is missing in environment variables");
     }
 
-    await mongoose.connect(mongoURI);
+    await mongoose.connect(mongoURI, {
+      family: 4,
+      maxPoolSize: 5,
+      minPoolSize: 0,
+      serverSelectionTimeoutMS: 15000,
+      connectTimeoutMS: 15000,
+      socketTimeoutMS: 45000,
+    });
 
     console.log("MongoDB connected successfully!");
   } catch (error) {

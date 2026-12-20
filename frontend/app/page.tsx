@@ -16,7 +16,6 @@ interface Product {
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
-
 const categories = ["All", "Electronics", "Fashion", "Home"];
 
 export default function Home() {
@@ -31,6 +30,7 @@ export default function Home() {
   const [error, setError] = useState("");
   const [cartCount, setCartCount] = useState(0);
   const [addingProduct, setAddingProduct] = useState<string | null>(null);
+  const [addingWishlist, setAddingWishlist] = useState<string | null>(null);
 
   // Fetch products
   useEffect(() => {
@@ -129,14 +129,52 @@ export default function Home() {
     }
   };
 
+  // Add product to wishlist
+  const handleAddToWishlist = async (productId: string) => {
+    const token = localStorage.getItem("token");
+
+    if (!token) {
+      window.location.href = "/login";
+      return;
+    }
+
+    try {
+      setAddingWishlist(productId);
+
+      const response = await fetch(`${API_URL}/wishlist`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ productId }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to add to wishlist.");
+      }
+
+      alert("Product added to wishlist!");
+    } catch (err) {
+      alert(
+        err instanceof Error ? err.message : "Something went wrong."
+      );
+    } finally {
+      setAddingWishlist(null);
+    }
+  };
+
   // Search, category filtering and sorting
   const filteredProducts = useMemo(() => {
-    let result = products.filter((product) => {
+    const result = products.filter((product) => {
       const matchesCategory =
         category === "All" || product.category === category;
 
-      const matchesSearch =
-        product.name.toLowerCase().includes(search.toLowerCase());
+      const matchesSearch = product.name
+        .toLowerCase()
+        .includes(search.toLowerCase());
 
       return matchesCategory && matchesSearch;
     });
@@ -169,14 +207,14 @@ export default function Home() {
       <header className="sticky top-0 z-50 border-b border-gray-100 bg-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-5 px-5 py-4">
           <a
-            href="#"
+            href="/"
             className="text-2xl font-extrabold tracking-tight text-violet-700"
           >
             Shop<span className="text-gray-900">Sphere.</span>
           </a>
 
           <nav className="hidden items-center gap-8 text-sm font-medium md:flex">
-            <a href="#" className="hover:text-violet-700">Home</a>
+            <a href="/" className="hover:text-violet-700">Home</a>
             <a href="#products" className="hover:text-violet-700">Shop</a>
             <a href="#categories" className="hover:text-violet-700">Categories</a>
             <a href="#about" className="hover:text-violet-700">About</a>
@@ -195,6 +233,13 @@ export default function Home() {
               className="hidden rounded-full bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 sm:block"
             >
               Sign Up
+            </a>
+
+            <a
+              href="/wishlist"
+              className="rounded-full bg-pink-50 px-4 py-2.5 text-sm font-semibold text-pink-700 hover:bg-pink-100"
+            >
+              ♡ Wishlist
             </a>
 
             <a
@@ -261,10 +306,7 @@ export default function Home() {
         </section>
 
         {/* Categories */}
-        <section
-          id="categories"
-          className="mx-auto max-w-7xl px-5 py-10"
-        >
+        <section id="categories" className="mx-auto max-w-7xl px-5 py-10">
           <div className="mb-7">
             <p className="text-sm font-bold uppercase tracking-widest text-violet-700">
               Browse collections
@@ -302,10 +344,7 @@ export default function Home() {
         </section>
 
         {/* Products */}
-        <section
-          id="products"
-          className="mx-auto max-w-7xl px-5 py-16"
-        >
+        <section id="products" className="mx-auto max-w-7xl px-5 py-16">
           <div className="mb-8 flex flex-col justify-between gap-5 md:flex-row md:items-end">
             <div>
               <p className="text-sm font-bold uppercase tracking-widest text-violet-700">
@@ -434,6 +473,16 @@ export default function Home() {
                           ? "Adding..."
                           : "+ Add to Cart"}
                       </button>
+
+                      <button
+                        onClick={() => handleAddToWishlist(product._id)}
+                        disabled={addingWishlist === product._id}
+                        className="mt-2 w-full rounded-full border border-pink-200 py-2.5 text-sm font-semibold text-pink-700 transition hover:bg-pink-50 disabled:opacity-50"
+                      >
+                        {addingWishlist === product._id
+                          ? "Saving..."
+                          : "♡ Add to Wishlist"}
+                      </button>
                     </div>
                   </article>
                 ))}
@@ -525,9 +574,10 @@ export default function Home() {
           <div>
             <h3 className="font-bold">Quick Links</h3>
             <div className="mt-3 flex flex-col gap-2 text-sm text-gray-400">
-              <a href="#" className="hover:text-white">Home</a>
+              <a href="/" className="hover:text-white">Home</a>
               <a href="#products" className="hover:text-white">Products</a>
               <a href="#categories" className="hover:text-white">Categories</a>
+              <a href="/wishlist" className="hover:text-white">Wishlist</a>
             </div>
           </div>
         </div>
