@@ -440,7 +440,12 @@ export default function Home() {
                       </p>
 
                       <h3 className="mt-2 font-bold">{product.name}</h3>
-
+                      <a
+  href={`/products/${product._id}`}
+  className="mt-2 inline-block text-sm font-semibold text-violet-700 hover:underline"
+>
+  View Details & Reviews →
+</a>
                       <p className="mt-2 text-sm text-amber-500">
                         ★ {product.averageRating} / 5 ({product.numReviews} reviews)
                       </p>
